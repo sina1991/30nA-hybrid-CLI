@@ -1,0 +1,23 @@
+name: Native integration tests
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [integration/native-core]
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --require-hashes -r requirements.lock
+      - run: python -m pytest -q tests/test_unified_ops.py
+      - run: python scripts/testing/run_ci.py --unit-only --evidence-dir verification-logs
+      - run: |
+          python -m unittest discover -s tests_ops -p test_report.py
+          python -m unittest discover -s tests_ops -p test_port.py
+          python -m unittest discover -s tests_ops -p 'test_telegram*.py'
