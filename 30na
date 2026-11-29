@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""Command-line access to trusted modules and the owner-scoped Worker API."""
+import argparse
+import getpass
+import os
+import tempfile
+import json
+from pathlib import Path
+import ssl
+import sqlite3
+import re
+import math
+import stat
+import sys
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
+from uuid import UUID, uuid4
+
+from modules.execution import UnknownModule, run_module
+from modules.registry import list_modules
+from modules import slots
+from modules import slot_workers
+from modules import indicator_profiles, signal_rules
+from market_data.data import chart as market_chart
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def json_object(value):
+    try:
+        if value == "-":
+            value = sys.stdin.read(1000001)
+            if len(value.encode("utf-8")) > 1000000:
+                raise ValueError("input too large")
+        obj = json.loads(value)
+    except (ValueError, TypeError) as error:
+        raise argparse.ArgumentTypeError('Expected a JSON object') from error
+    if not isinstance(obj, dict) or any(str(key).startswith('_') for key in obj):
+        raise argparse.ArgumentTypeError('Expected a JSON object without reserved fields')
+    return obj
+
+
+def read_token(path):
+    path = Path(path)
+    mode = path.stat().st_mode
+    if not stat.S_ISREG(mode) or stat.S_IMODE(mode) & 0o077:
+        raise ValueError('Token file must be a private regular file (0400 or 0600)')
+    value = path.read_text(encoding='utf-8').strip()
+    if not value or not value.isascii() or any(c.isspace() for c in value):
+        raise ValueError('Invalid token file')
+    return value
+
+
+def worker_request(args, method, path, payload=None):
+    url = urlsplit(args.manager_url)
+    if url.scheme != 'https' or not url.hostname or url.username or url.password or url.query or url.fragment or url.path not in ('', '/'):
+        raise ValueError('Manager URL must be an HTTPS origin')
+    token = read_token(args.token_file)
+    context = ssl.create_default_context(cafile=args.ca_file)
+    opener = build_opener(NoRedirect(), HTTPSHandler(context=context))
+    data = None if payload is None else json.dumps(payload, allow_nan=False).encode('utf-8')
+    if data is not None and len(data) > 1000000:
+        raise ValueError('Input too large')
+    headers = {'Accept':'application/json', 'Authorization':'Bearer '+token}
+    if data is not None:
+        headers['Content-Type'] = 'application/json'
+    request = Request(args.manager_url.rstrip('/') + path, data=data, headers=headers, method=method)
+    try:
+        with opener.open(request, timeout=15) as response:
+            body = response.read(2000001)
+            if len(body) > 2000000:
+                raise ValueError('Response too large')
+    except HTTPError as error:
+        raise ValueError(('Demo' if path.startswith('/api/upstreams/demo/') else 'Manager')+' returned HTTP '+str(error.code)) from None
+    except (URLError, TimeoutError, OSError):
+        raise ValueError('Manager request did not complete; inspect history before retrying') from None
+    result = json.loads(body)
+    if not isinstance(result, dict) or not str(result.get('contract_version', '')).startswith('1.') or not isinstance(result.get('payload'), dict):
+        raise ValueError('Invalid Manager response')
+    return result['payload']
+
+
+def account_login(args):
+    parts = urlsplit(args.dashboard_url)
+    if parts.scheme != 'https' or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment or parts.path not in ('', '/'):
+        raise ValueError('Dashboard URL must be an HTTPS origin')
+    if not sys.stdin.isatty(): raise ValueError('Interactive terminal required for password entry')
+    password = getpass.getpass('Password: ')
+    context = ssl.create_default_context(cafile=args.ca_file)
+    opener = build_opener(NoRedirect(), HTTPSHandler(context=context))
+    body = json.dumps({'username':args.username,'password':password}).encode('utf-8')
+    request = Request(args.dashboard_url.rstrip('/') + '/api/upstreams/account/login', data=body,
+                      headers={'Accept':'application/json','Content-Type':'application/json'}, method='POST')
+    try:
+        with opener.open(request,timeout=15) as response: payload=json.loads(response.read(100001))['payload']
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError):
+        raise ValueError('Sign-in failed or Dashboard is unavailable') from None
+    path = Path(args.token_file).expanduser()
+    path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    if path.parent.is_symlink() or path.is_symlink(): raise ValueError('Invalid token file path')
+    parent = path.parent.stat()
+    if parent.st_uid != os.geteuid() or stat.S_IMODE(parent.st_mode) & 0o077:
+        raise ValueError('Token directory must be private and owned by the current user')
+    fd, temporary = tempfile.mkstemp(prefix='.30na-session-',dir=path.parent)
+    try:
+        with os.fdopen(fd,'w',encoding='utf-8') as stream:
+            os.fchmod(stream.fileno(),0o600); stream.write(payload['token'] + '\n'); stream.flush(); os.fsync(stream.fileno())
+        os.replace(temporary,path)
+    finally:
+        if os.path.exists(temporary): os.unlink(temporary)
+    return {'user':payload['user'], 'expires_at':payload['expires_at'], 'token_file':str(path)}
+
+
+def main():
+    from thirtyna.core import discover, main as run_ops
+
+    if sys.argv[1:2] == ["-web"]:
+        print("Use the Hybrid Dashboard installed on this server.", file=sys.stderr)
+        return 2
+    if len(sys.argv) > 1 and (sys.argv[1] == "-help" or sys.argv[1] in discover()):
+        return run_ops(sys.argv[1:])
+    parser = argparse.ArgumentParser(prog='30na')
+    categories = parser.add_subparsers(dest='category', required=True)
+    shell = categories.add_parser('shell', help='Interactive terminal menu')
+    shell.add_argument('--owner', default='customer')
+    shell.add_argument('--manager-url', default='https://localhost:18444')
+    shell.add_argument('--token-file', default='/etc/30na/customer-token')
+    shell.add_argument('--ca-file', default='/etc/30na/ca/trust.pem')
+    modules = categories.add_parser('modules')
+    module_commands = modules.add_subparsers(dest='action', required=True)
+    module_commands.add_parser('list')
+    run = module_commands.add_parser('run')
+    run.add_argument('module_id')
+    run.add_argument('--input', type=json_object, default={})
+    run.add_argument('--owner')
+    run.add_argument('--slot')
+    slot_parser = categories.add_parser('slots')
+    slot_parser.add_argument('--owner', required=True)
+    slot_commands = slot_parser.add_subparsers(dest='action', required=True)
+    slot_commands.add_parser('list')
+    for name in ('read', 'run'):
+        command = slot_commands.add_parser(name)
+        command.add_argument('slot_id')
+        if name == 'run':
+            command.add_argument('--input', type=json_object, default={})
+            command.add_argument('--expect-module')
+    bind = slot_commands.add_parser('bind')
+    bind.add_argument('slot_id')
+    bind.add_argument('module_id')
+    bind.add_argument('--context', type=json_object, default={})
+    slot_worker = slot_commands.add_parser('worker', help='Manage a trusted periodic slot worker')
+    slot_worker.add_argument('slot_id')
+    slot_worker.add_argument('worker_action', choices=('status', 'start', 'stop'))
+    slot_worker.add_argument('--kind', choices=('monitor', 'task'), default='task')
+    slot_worker.add_argument('--interval', type=int, default=60)
+    slot_worker.add_argument('--input', type=json_object, default={})
+    indicators = categories.add_parser('indicators')
+    indicators.add_argument('--owner', required=True)
+    indicator_commands = indicators.add_subparsers(dest='action', required=True)
+    indicator_commands.add_parser('list')
+    indicator_run = indicator_commands.add_parser('run')
+    indicator_run.add_argument('indicator_id')
+    indicator_run.add_argument('--interval', choices=('1m','5m','15m'), default='1m')
+    indicator_run.add_argument('--limit', type=int, default=200)
+    indicator_run.add_argument('--closed', action='store_true')
+    signals = categories.add_parser('signals')
+    signals.add_argument('--owner', required=True)
+    signal_commands = signals.add_subparsers(dest='action', required=True)
+    signal_commands.add_parser('list')
+    signal_evaluate = signal_commands.add_parser('evaluate'); signal_evaluate.add_argument('rule_id')
+    signal_input = signal_commands.add_parser('input'); signal_input.add_argument('--interval', choices=('1m','5m','15m'), default='1m')
+    default_session = str(Path.home() / '.config' / '30na' / 'session-token')
+    account = categories.add_parser('account')
+    account.add_argument('--dashboard-url', default='https://localhost:18446')
+    account.add_argument('--token-file', default=default_session)
+    account.add_argument('--ca-file', default='/etc/30na/ca/trust.pem')
+    account_commands=account.add_subparsers(dest='action',required=True)
+    login=account_commands.add_parser('login');login.add_argument('--username',required=True)
+    account_commands.add_parser('logout')
+    chat = categories.add_parser('chat')
+    chat.add_argument('--dashboard-url', default='https://localhost:18446')
+    chat.add_argument('--token-file', default=default_session)
+    chat.add_argument('--ca-file', default='/etc/30na/ca/trust.pem')
+    chat_commands=chat.add_subparsers(dest='action',required=True)
+    for action in ('rooms','users','requests'): chat_commands.add_parser(action)
+    invite=chat_commands.add_parser('invite');invite.add_argument('recipient')
+    respond=chat_commands.add_parser('respond');respond.add_argument('request_id');respond.add_argument('response',choices=('accept','reject'))
+    messages=chat_commands.add_parser('messages');messages.add_argument('room');messages.add_argument('--limit',type=int,default=50)
+    send=chat_commands.add_parser('send');send.add_argument('room');send.add_argument('--text',required=True)
+    demo=categories.add_parser('demo',help='Authenticated paper-trading API')
+    demo.add_argument('--dashboard-url',default='https://localhost:18446')
+    demo.add_argument('--token-file',default=default_session)
+    demo.add_argument('--ca-file',default='/etc/30na/ca/trust.pem')
+    demo_commands=demo.add_subparsers(dest='action',required=True)
+    for name in ('state','report'):
+        command=demo_commands.add_parser(name);command.add_argument('--account-id')
+        if name=='report':command.add_argument('--since',type=float,default=0);command.add_argument('--until',type=float)
+    for name in ('create','market','bot','from-worker'):
+        command=demo_commands.add_parser(name);command.add_argument('--input',type=json_object,default={},help='JSON input; use - for stdin when supplying tradePIN')
+    for name in ('select','settings','pin'):
+        command=demo_commands.add_parser(name);command.add_argument('account_id')
+        if name in ('settings','pin'):command.add_argument('--input',type=json_object,default={})
+    for name in ('close','cancel'):
+        demo_commands.add_parser(name).add_argument('trade_id')
+    workers = categories.add_parser('workers')
+    workers.add_argument('--manager-url', default='https://localhost:18444')
+    workers.add_argument('--token-file', default='/etc/30na/customer-token')
+    workers.add_argument('--ca-file', default='/etc/30na/ca/trust.pem')
+    commands = workers.add_subparsers(dest='action', required=True)
+    commands.add_parser('list')
+    commands.add_parser('history')
+    for name in ('get','enable','disable'):
+        commands.add_parser(name).add_argument('worker_id')
+    remove = commands.add_parser('delete')
+    remove.add_argument('worker_id')
+    remove.add_argument('--confirm-worker', required=True)
+    register = commands.add_parser('register')
+    register.add_argument('worker_id')
+    register.add_argument('--artifact-id', required=True)
+    register.add_argument('--artifact-hash', required=True)
+    register.add_argument('--entrypoint', required=True)
+    register.add_argument('--configuration', type=json_object, default={})
+    register.add_argument('--schedule', choices=('manual','interval'), default='manual')
+    register.add_argument('--interval', type=int)
+    configure = commands.add_parser('configure')
+    configure.add_argument('worker_id')
+    configure.add_argument('--configuration', type=json_object)
+    configure.add_argument('--schedule', choices=('manual','interval'))
+    configure.add_argument('--interval', type=int)
+    submit = commands.add_parser('run')
+    submit.add_argument('worker_id')
+    submit.add_argument('--input', type=json_object, default={})
+    submit.add_argument('--timeout', type=float, default=30)
+    submit.add_argument('--idempotency-key')
+    for name in ('status','cancel'):
+        commands.add_parser(name).add_argument('execution_id', type=UUID)
+    if len(sys.argv) == 1 and sys.stdin.isatty():
+        sys.argv.append('shell')
+    args = parser.parse_args()
+    try:
+        if args.category == 'shell':
+            if not sys.stdin.isatty():
+                raise ValueError('Interactive mode requires a terminal')
+            from terminal_ui import Terminal
+            return Terminal(args.owner, args.manager_url, args.token_file, args.ca_file).run()
+        if args.category == 'modules':
+            if args.action == 'list':
+                result = {'modules': list_modules()}
+            else:
+                if bool(args.owner) != bool(args.slot):
+                    raise ValueError('--owner and --slot must be supplied together')
+                data = dict(args.input)
+                if args.owner and args.module_id not in ('counter','slot-note','chat-box','music-player','media-image','media-audio','media-video','media-player','demo-account','demo-trade','demo-bot','demo-positions','demo-reports','session-windows','session-clock','round-levels','previous-day-levels','previous-day-session-levels'):
+                    raise ValueError('Shared state is supported for stateful trusted modules and technical indicators')
+                if args.owner:
+                    data.update(_state_owner=args.owner, _state_slot=args.slot)
+                result = run_module(args.module_id, data)
+        elif args.category=='demo':
+            from urllib.parse import urlencode
+            args.manager_url=args.dashboard_url
+            if args.action in ('state','report'):
+                query={}
+                if args.account_id:query['account_id']=args.account_id
+                if args.action=='report':
+                    query['since']=args.since
+                    if args.until is not None:query['until']=args.until
+                result=worker_request(args,'GET','/api/upstreams/demo/'+('reports' if args.action=='report' else 'state')+('?' + urlencode(query) if query else ''))
+            elif args.action in ('create','market','bot','from-worker'):
+                body=dict(args.input)
+                if args.action in ('market','bot'):
+                    body.setdefault('request_id',str(uuid4()));print('Request ID: '+str(body['request_id']),file=sys.stderr)
+                path={'create':'accounts','market':'trades','bot':'bot','from-worker':'from-execution'}[args.action]
+                result=worker_request(args,'POST','/api/upstreams/demo/'+path,body)
+            elif args.action in ('select','settings','pin'):
+                if not re.fullmatch(r'demo-[0-9a-f]{32}',args.account_id):raise ValueError('Invalid demo account ID')
+                body={'settings':args.input} if args.action=='settings' else args.input if args.action=='pin' else {}
+                result=worker_request(args,'PUT' if args.action=='settings' else 'POST','/api/upstreams/demo/accounts/'+args.account_id+'/'+args.action,body)
+            else:
+                if not re.fullmatch(r'trade-[0-9a-f]{32}',args.trade_id):raise ValueError('Invalid trade ID')
+                result=worker_request(args,'POST','/api/upstreams/demo/trades/'+args.trade_id+'/'+args.action,{})
+        elif args.category == 'account':
+            if args.action == 'login': result = account_login(args)
+            else:
+                args.manager_url=args.dashboard_url
+                result=worker_request(args,'POST','/api/upstreams/account/logout',{})
+                Path(args.token_file).expanduser().unlink(missing_ok=True)
+        elif args.category == 'chat':
+            args.manager_url=args.dashboard_url
+            if args.action in ('rooms','users','requests'):
+                result=worker_request(args,'GET','/api/upstreams/chat/'+args.action)
+            elif args.action == 'invite':
+                result=worker_request(args,'POST','/api/upstreams/chat/requests',{'recipient':args.recipient})
+            elif args.action == 'respond':
+                result=worker_request(args,'POST','/api/upstreams/chat/requests/'+quote(args.request_id,safe='')+'/respond',{'accept':args.response == 'accept'})
+            elif args.action == 'messages':
+                if not 1 <= args.limit <= 200: raise ValueError('Limit must be between 1 and 200')
+                result=worker_request(args,'GET','/api/upstreams/chat/rooms/'+quote(args.room,safe='')+'/messages?limit='+str(args.limit))
+            else:
+                result=worker_request(args,'POST','/api/upstreams/chat/rooms/'+quote(args.room,safe='')+'/messages',{'text':args.text})
+        elif args.category == 'indicators':
+            if args.action == 'list': result = {'indicators':indicator_profiles.list_profiles(args.owner)}
+            else:
+                profile = next((item for item in indicator_profiles.list_profiles(args.owner) if item['id'] == args.indicator_id), None)
+                if profile is None: raise LookupError('indicator not found')
+                data = market_chart(interval=args.interval, limit=args.limit, include_open=not args.closed, profiles=[profile])
+                result = {'symbol':data['symbol'], 'interval':data['interval'], **data['series'][0],
+                          'last_success':data['last_success'], 'collector_error':data['collector_error']}
+        elif args.category == 'signals':
+            if args.action == 'list': result = {'rules':signal_rules.list_rules(args.owner)}
+            elif args.action == 'input': result = signal_rules.market_input(args.owner, args.interval)
+            else: result = signal_rules.evaluate_and_save(args.owner, args.rule_id)
+        elif args.category == 'slots':
+            if args.action == 'list': result = {'slots':slots.list_slots(args.owner)}
+            elif args.action == 'read': result = slots.read(args.owner, args.slot_id)
+            elif args.action == 'run': result = slots.execute(args.owner, args.slot_id, args.input, expected_module=args.expect_module)
+            elif args.action == 'worker':
+                row = next((item for item in slots.list_active(args.owner) if item['slot'] == args.slot_id), None)
+                if row is None: raise LookupError('slot is not active')
+                existing = row.get('worker')
+                if args.worker_action == 'status': result = {'slot': args.slot_id, 'worker': existing}
+                else:
+                    if args.worker_action == 'stop' and existing is None: raise LookupError('slot worker is not configured')
+                    spec = {'enabled': args.worker_action == 'start',
+                            'kind': args.kind if args.worker_action == 'start' else existing['kind'],
+                            'interval_seconds': args.interval if args.worker_action == 'start' else existing['interval_seconds'],
+                            'input': args.input if args.worker_action == 'start' else existing['input']}
+                    result = {'slot': args.slot_id, 'worker': slot_workers.configure(args.owner, args.slot_id, spec)}
+            else: result = {'slot':args.slot_id, **slots.binding(args.owner, args.slot_id, args.module_id, args.context)}
+        elif args.action == 'list':
+            result = worker_request(args, 'GET', '/api/v1/workers')
+        elif args.action == 'history':
+            result = worker_request(args, 'GET', '/api/v1/executions')
+        elif args.action in ('get','enable','disable','delete','register','configure','run'):
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,127}', args.worker_id) or '..' in args.worker_id:
+                raise ValueError('Invalid worker ID')
+            path = '/api/v1/workers/' + quote(args.worker_id, safe='')
+            if args.action == 'get':
+                result = worker_request(args, 'GET', path)
+            elif args.action in ('enable','disable'):
+                result = worker_request(args, 'POST', path + '/' + args.action, {})
+            elif args.action == 'delete':
+                if args.confirm_worker != args.worker_id:
+                    raise ValueError('--confirm-worker must exactly match worker ID')
+                result = worker_request(args, 'DELETE', path)
+            elif args.action in ('register','configure'):
+                body = {}
+                if args.configuration is not None:
+                    body['configuration'] = args.configuration
+                if args.schedule is not None:
+                    if args.schedule == 'interval' and (args.interval is None or args.interval <= 0):
+                        raise ValueError('interval schedule requires a positive --interval')
+                    if args.schedule == 'manual' and args.interval is not None:
+                        raise ValueError('manual schedule does not accept --interval')
+                    body['schedule'] = {'kind':args.schedule, 'interval_seconds':args.interval}
+                elif args.interval is not None:
+                    raise ValueError('--interval requires --schedule interval')
+                if args.action == 'register':
+                    body.update(worker_id=args.worker_id, artifact_id=args.artifact_id,
+                                artifact_hash=args.artifact_hash, entrypoint=args.entrypoint)
+                    result = worker_request(args, 'POST', '/api/v1/workers', body)
+                else:
+                    if not body:
+                        raise ValueError('At least one configuration or schedule is required')
+                    result = worker_request(args, 'PATCH', path, body)
+            else:
+                if not math.isfinite(args.timeout) or not 0 < args.timeout <= 300:
+                    raise ValueError('Timeout must be greater than 0 and at most 300')
+                key = args.idempotency_key or str(uuid4())
+                if not key.strip() or len(key) > 256:
+                    raise ValueError('Invalid idempotency key')
+                print('Idempotency key: ' + key, file=sys.stderr)
+                result = worker_request(args, 'POST', path + '/executions',
+                    {'input_payload':args.input, 'timeout_seconds':args.timeout, 'idempotency_key':key})
+        else:
+            path = '/api/v1/executions/' + str(args.execution_id)
+            result = worker_request(args, 'POST', path + '/cancel', {}) if args.action == 'cancel' else worker_request(args, 'GET', path)
+        print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+        return 0
+    except (ValueError, TypeError, KeyError, LookupError, UnknownModule, OSError, sqlite3.Error) as error:
+        print('30na: ' + str(error), file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

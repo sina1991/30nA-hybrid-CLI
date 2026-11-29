@@ -1,0 +1,8 @@
+{
+  "id": "clock",
+  "name": "Clock",
+  "description": "Display browser local time.",
+  "version": "1.0.0",
+  "api_version": "1",
+  "type": "clock"
+}
