@@ -1,0 +1,12 @@
+[Unit]
+Description=30nA bounded configured profile benchmark
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/30na/current
+Environment=HOME=/root
+ExecStart=/opt/30na/current/.venv/bin/python -m modules.ops_profiles
+StateDirectory=30na-profile-check
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=160

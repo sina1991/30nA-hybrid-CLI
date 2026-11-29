@@ -1,0 +1,1 @@
+{"id":"ops-profiles","name":"Profile Benchmark","description":"Run a configured profile batch and view redacted results.","version":"1.0.0","api_version":"1","type":"host-monitor"}

@@ -1904,9 +1904,110 @@ function renderModuleContent(body, slot, moduleId) {
     const controls = makeElement("div", "module-detail");
     const operationStatus = makeElement("p", "market-status");
     let busy = false;
-    function renderTunnelActions(result) {
+    async function manageInfrastructure(action, spec, description, button) {
+      if (busy || !confirm(description)) return;
+      busy = true;
+      button.disabled = true;
+      try {
+        const result = await window.dashboardModuleState.slotRequest("operations/manage/" + action, spec);
+        operationStatus.textContent = result.status === "queued"
+          ? "Profile batch scheduled. Run the monitor again for status."
+          : "Action applied. Run the monitor again for the latest state.";
+      } catch (error) {
+        operationStatus.textContent = error.message;
+      } finally {
+        busy = false;
+        button.disabled = false;
+      }
+    }
+    function renderInfrastructureActions(result) {
       controls.replaceChildren();
-      if (module.id !== "ops-tunnels" || result?.status !== "ok") return;
+      if (result?.status !== "ok") return;
+      if (module.id === "ops-profiles") {
+        const run = makeElement("button", "", "Run configured profiles");
+        run.type = "button";
+        run.disabled = !result.rows[0]?.configured;
+        run.addEventListener("click", () => manageInfrastructure("profile-run", {},
+          "Run the profile batch configured on this VPS?", run));
+        controls.append(run);
+        return;
+      }
+      if (module.id === "ops-hosts") {
+        const address = document.createElement("input");
+        address.placeholder = "Host domain or IP";
+        address.setAttribute("aria-label", "Host domain or IP");
+        const add = makeElement("button", "", "Add host");
+        add.type = "button";
+        add.addEventListener("click", () => {
+          const value = address.value.trim();
+          if (value) manageInfrastructure("host-add", {address: value}, "Register " + value + "?", add);
+        });
+        controls.append(address, add);
+        for (const row of result.rows.filter(row => row.kind === "REMOTE")) {
+          const item = makeElement("p", "", row.name + " ");
+          const remove = makeElement("button", "", "Remove host");
+          remove.type = "button";
+          remove.addEventListener("click", () => manageInfrastructure("host-remove",
+            {address: row.name}, "Remove " + row.name + "?", remove));
+          item.append(remove);
+          controls.append(item);
+        }
+        return;
+      }
+      if (module.id === "ops-telegram") {
+        const form = document.createElement("form");
+        const inputs = {};
+        for (const [key, title, type] of [
+          ["host", "Registered SSH relay", "text"],
+          ["port", "Local port", "number"],
+          ["priority", "Priority", "number"],
+        ]) {
+          const label = makeElement("label", "", title);
+          const input = document.createElement("input");
+          input.type = type;
+          input.required = true;
+          if (key === "port") { input.min = 1024; input.max = 65535; }
+          if (key === "priority") { input.min = 1; input.max = 999; input.value = 20; }
+          inputs[key] = input;
+          label.append(input);
+          form.append(label);
+        }
+        const add = makeElement("button", "", "Add relay");
+        add.type = "submit";
+        form.append(add);
+        form.addEventListener("submit", event => {
+          event.preventDefault();
+          manageInfrastructure("telegram-route-add",
+            {host: inputs.host.value.trim(), port: Number(inputs.port.value), priority: Number(inputs.priority.value)},
+            "Create this Telegram relay?", add);
+        });
+        controls.append(form);
+        for (const row of result.rows.filter(row => row.kind === "relay")) {
+          const line = makeElement("p", "", row.host + " → 127.0.0.1:" + row.port + " ");
+          const remove = makeElement("button", "", "Remove relay");
+          remove.type = "button";
+          remove.addEventListener("click", () => manageInfrastructure("telegram-route-remove",
+            {port: row.port}, "Remove relay " + row.host + ":" + row.port + "?", remove));
+          line.append(remove);
+          controls.append(line);
+        }
+      }
+      if (["ops-services", "ops-telegram"].includes(module.id)) {
+        for (const row of result.rows.filter(row => row.manageable)) {
+          const unit = row.unit || row.Id;
+          const item = makeElement("p", "", unit + " ");
+          for (const action of ["start", "stop", "restart"]) {
+            const button = makeElement("button", "", action);
+            button.type = "button";
+            button.addEventListener("click", () => manageInfrastructure("service-" + action,
+              {unit}, action + " " + unit + "?", button));
+            item.append(button);
+          }
+          controls.append(item);
+        }
+        return;
+      }
+      if (module.id !== "ops-tunnels") return;
       const form = document.createElement("form");
       const mode = document.createElement("select");
       for (const direction of ["forward", "reverse"]) {
@@ -1998,7 +2099,7 @@ function renderModuleContent(body, slot, moduleId) {
         if (serialized !== last) {
           if (result === null) output.textContent = serialized;
           else renderModuleOutput(output, result, slot.display_theme || 'visual');
-          renderTunnelActions(result);
+          renderInfrastructureActions(result);
           last = serialized;
         }
       } catch (_) { if (body.isConnected) { output.textContent = "Could not read this slot."; controls.replaceChildren(); last = null; } }

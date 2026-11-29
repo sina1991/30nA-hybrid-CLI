@@ -15,7 +15,7 @@ MODULE_FILES = {
     'slot-note': 'slot-note/module.py', 'theme-summary': 'theme-summary/module.py',
     'dashboard-health': 'dashboard-health/module.py', 'empty': 'empty/module.py',
     'network-listeners': 'network-listeners/module.py',
-    **{f"ops-{name}": f"ops-{name}/module.py" for name in ("hosts", "tunnels", "services", "telegram")},
+    **{f"ops-{name}": f"ops-{name}/module.py" for name in ("hosts", "tunnels", "services", "telegram", "profiles")},
     'system-monitor': 'system-monitor/module.py', 'service-monitor': 'service-monitor/module.py',
     'disk-usage': 'disk-usage/module.py', 'network-monitor': 'network-monitor/module.py',
     'process-monitor': 'process-monitor/module.py', 'alerts': 'alerts/module.py',
@@ -24,7 +24,7 @@ MODULE_FILES = {
     'rsi': 'rsi/module.py', 'macd': 'macd/module.py', 'chat-box':'chat-box/module.py',
 }
 
-HOST_MONITORS = frozenset(('network-listeners', 'system-monitor', 'service-monitor', 'disk-usage', 'network-monitor', 'process-monitor', 'alerts', 'log-viewer', 'docker-monitor')) | frozenset(('ops-hosts', 'ops-tunnels', 'ops-services', 'ops-telegram'))
+HOST_MONITORS = frozenset(('network-listeners', 'system-monitor', 'service-monitor', 'disk-usage', 'network-monitor', 'process-monitor', 'alerts', 'log-viewer', 'docker-monitor')) | frozenset(('ops-hosts', 'ops-tunnels', 'ops-services', 'ops-telegram', 'ops-profiles'))
 MARKET_MODULES = frozenset(('gold-chart', 'moving-average', 'rsi', 'macd'))
 
 
