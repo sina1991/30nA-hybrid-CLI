@@ -1907,9 +1907,63 @@ function renderModuleContent(body, slot, moduleId) {
     function renderTunnelActions(result) {
       controls.replaceChildren();
       if (module.id !== "ops-tunnels" || result?.status !== "ok") return;
+      const form = document.createElement("form");
+      const mode = document.createElement("select");
+      for (const direction of ["forward", "reverse"]) {
+        const option = makeElement("option", "", direction);
+        option.value = direction;
+        mode.append(option);
+      }
+      mode.setAttribute("aria-label", "Tunnel mode");
+      form.append(mode);
+      const fields = {};
+      for (const [key, label, maximum] of [
+        ["remote_id", "Remote Host ID", 2147483647],
+        ["local_port", "Local port", 65535],
+        ["remote_port", "Remote port", 65535],
+        ["bind", "Bind IPv4 (optional)", null],
+      ]) {
+        const wrapper = makeElement("label", "", label);
+        const input = document.createElement("input");
+        if (maximum !== null) {
+          input.type = "number";
+          input.required = true;
+          input.min = key === "remote_id" ? 2 : 1;
+          input.max = maximum;
+        }
+        fields[key] = input;
+        wrapper.append(input);
+        form.append(wrapper);
+      }
+      const add = makeElement("button", "", "Add tunnel");
+      add.type = "submit";
+      form.append(add);
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (busy) return;
+        const spec = {mode: mode.value, remote_id: Number(fields.remote_id.value),
+          local_port: Number(fields.local_port.value), remote_port: Number(fields.remote_port.value)};
+        const bind = fields.bind.value.trim();
+        if (bind) spec.bind = bind;
+        if (!confirm("Create " + spec.mode + " tunnel to host #" + spec.remote_id +
+          " from " + (bind || "loopback") + ":" + spec.local_port + " to port " + spec.remote_port + "?")) return;
+        busy = true;
+        add.disabled = true;
+        try {
+          await window.dashboardModuleState.slotRequest("operations/tunnels", spec);
+          operationStatus.textContent = "Tunnel created. Run the monitor again for the latest state.";
+          form.reset();
+        } catch (error) {
+          operationStatus.textContent = error.message;
+        } finally {
+          busy = false;
+          add.disabled = false;
+        }
+      });
+      controls.append(form);
       for (const row of result.rows.filter(row => row.persistent)) {
         const line = makeElement("p", "", row.source + " → " + row.destination + " ");
-        for (const action of ["start", "stop", "restart"]) {
+        for (const action of ["start", "stop", "restart", "delete"]) {
           const button = makeElement("button", "", action);
           button.type = "button";
           button.addEventListener("click", async () => {

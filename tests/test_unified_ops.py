@@ -64,7 +64,7 @@ def test_control_applies_only_valid_persistent_operations():
             patch.object(ops_control.two_vps, "operate") as reverse:
         for uid, action, expected in [
             (os.getuid() + 1, "start", None),
-            (os.getuid(), "delete", None),
+            (os.getuid(), "shell", None),
             (os.getuid(), "start", {"status": "applied"}),
         ]:
             client, peer = socket.socketpair()
@@ -87,3 +87,20 @@ def test_control_applies_only_valid_persistent_operations():
             assert not worker.is_alive()
         forward.assert_called_once_with(tunnel_id, "resume")
         reverse.assert_not_called()
+
+
+def test_creation_accepts_only_typed_tunnel_fields():
+    from modules import ops_control
+
+    spec = {"mode": "forward", "remote_id": 2, "local_port": 9500, "remote_port": 443}
+    assert ops_control.creation_arguments(spec) == [
+        "-tunnel", "-forward", "-remote-id", "2", "-local-port", "9500",
+        "-remote-port", "443", "-localhost", "-persistent",
+    ]
+    for invalid in ({"remote_id": 1}, {"local_port": True}, {"remote_port": 65536},
+                    {"bind": "--help"}, {"command": "id"}):
+        with pytest.raises(ValueError):
+            ops_control.creation_arguments({**spec, **invalid})
+    with patch.object(ops_control, "send_request", return_value={"status": "applied"}) as send:
+        assert ops_control.request_creation(spec) == {"status": "applied"}
+        send.assert_called_once_with({"action": "create", "spec": spec})
