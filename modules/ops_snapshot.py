@@ -1,0 +1,82 @@
+"""Publish a restricted view of root-owned infrastructure for the dashboard."""
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+PATH = Path("/run/30na-ops/inventory.json")
+ROOT = Path(__file__).resolve().parents[1]
+SECTIONS = ("hosts", "tunnels", "services", "telegram")
+
+
+def command(*args):
+    return subprocess.run(args, capture_output=True, text=True, timeout=8, check=True).stdout
+
+
+def hosts():
+    rows = []
+    for line in command(str(ROOT / "30na"), "-host", "-list", "-ids").splitlines():
+        identity, kind, name, *addresses = line.split()
+        rows.append({"id": int(identity), "kind": kind, "name": name, "addresses": addresses})
+    return rows
+
+
+def tunnels():
+    keys = ("id", "source", "destination", "mode", "state", "persistent")
+    return [{key: row[key] for key in keys if key in row}
+            for row in json.loads(command(str(ROOT / "30na"), "-tunnel", "-list", "-json"))]
+
+
+def services():
+    rows = []
+    for line in command("systemctl", "list-units", "--all", "--type=service", "--plain",
+                        "--no-legend", "--no-pager", "--full").splitlines():
+        name, load, active, state, *_ = line.split()
+        rows.append({"unit": name, "load": load, "active": active, "state": state})
+    return rows
+
+
+def telegram():
+    return [{key: value for key, value in (line.split("=", 1) for line in command(
+        "systemctl", "show", "--no-pager", "-p", "Id", "-p", "LoadState", "-p", "ActiveState",
+        "-p", "SubState", unit
+    ).splitlines())} for unit in ("30na-telegram.service", "30na-telegram-tunnel.service")]
+
+
+def collect(path=PATH):
+    sections = {}
+    for name, producer in zip(SECTIONS, (hosts, tunnels, services, telegram)):
+        try:
+            sections[name] = {"status": "ok", "rows": producer()}
+        except (OSError, ValueError, subprocess.SubprocessError):
+            sections[name] = {"status": "unavailable", "rows": []}
+    payload = {"collected_at": int(time.time()), "sections": sections}
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                     delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(payload, stream)
+            stream.flush()
+            temporary.chmod(0o640)
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def read_section(name, data, path=PATH):
+    if data:
+        raise ValueError("This inventory takes no input")
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        section = payload["sections"][name]
+        age = int(time.time()) - payload["collected_at"]
+        if not 0 <= age <= 150:
+            return {"status": "stale", "rows": []}
+        return {"collected_at": payload["collected_at"], **section}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"status": "unavailable", "rows": []}
+
+
+if __name__ == "__main__":
+    collect()

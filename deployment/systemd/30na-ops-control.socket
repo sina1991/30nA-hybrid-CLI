@@ -1,0 +1,12 @@
+[Unit]
+Description=30nA local tunnel control socket
+[Socket]
+ListenStream=/run/30na-ops-control.sock
+SocketUser=root
+SocketGroup=30na
+SocketMode=0660
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=30nA authorized tunnel control
+[Service]
+Type=exec
+User=root
+WorkingDirectory=/opt/30na/current
+ExecStart=/opt/30na/current/.venv/bin/python -m modules.ops_control
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+UMask=0077
+RuntimeMaxSec=115

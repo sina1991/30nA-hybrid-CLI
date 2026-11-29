@@ -1,0 +1,34 @@
+name: Import pinned native sources
+on:
+  push:
+    branches: [integration/native-core]
+    paths: ['.github/workflows/import-native.yml']
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Import source trees and apply native integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          git init -q "$scratch/hybrid"
+          git -C "$scratch/hybrid" fetch -q --depth=1 https://github.com/sina1991/30nA-Hybrid-architecture.git 00cea196d4ee162dbcb8b6ebde4fb35de32aa8b6
+          git -C "$scratch/hybrid" archive FETCH_HEAD -- . ':(exclude).github' | tar -x
+          git init -q "$scratch/cli"
+          git -C "$scratch/cli" fetch -q --depth=1 https://github.com/sina1991/30nA-CLI.git 1b7154a7ba1d4594cd4431fb93a0a7bac6e406c9
+          git -C "$scratch/cli" archive FETCH_HEAD thirtyna | tar -x
+          mkdir -p docs/ops tests_ops
+          git -C "$scratch/cli" archive FETCH_HEAD docs | tar -x -C docs/ops --strip-components=1
+          git -C "$scratch/cli" archive FETCH_HEAD tests | tar -x -C tests_ops --strip-components=1
+          git apply integration/native-overlay.patch
+          bash -n install.sh
+          test "$(./30na -calc -add 10 20)" = 30
+          ./30na modules list | grep -q network-listeners
+          git add --all
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Import and validate native Hybrid and CLI source trees'
+          git push origin HEAD:refs/heads/integration/native-core

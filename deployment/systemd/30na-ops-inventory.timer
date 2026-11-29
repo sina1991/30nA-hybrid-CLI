@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh the 30nA infrastructure inventory
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=30s
+Unit=30na-ops-inventory.service
+[Install]
+WantedBy=timers.target

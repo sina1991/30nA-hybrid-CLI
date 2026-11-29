@@ -1,0 +1,13 @@
+[Unit]
+Description=Publish the local 30nA infrastructure inventory
+[Service]
+Type=oneshot
+User=root
+Group=30na
+UMask=0027
+WorkingDirectory=/opt/30na/current
+ExecStart=/opt/30na/current/.venv/bin/python -m modules.ops_snapshot
+RuntimeDirectory=30na-ops
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=40
