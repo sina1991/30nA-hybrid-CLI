@@ -101,3 +101,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/sina1991/30nA-Hybrid-archite
 ## ادغام بومی CLI
 
 [وضعیت ادغام و محدودهٔ قابل‌آزمون](docs/UNIFICATION_STATUS.md)
+
+## کتابچه‌های مخزن یکپارچه
+
+- [کتابچهٔ کاربر](docs/USER_HANDBOOK.md)
+- [کتابچهٔ ایجنت، عیب‌یابی و توسعه](docs/AGENT_HANDBOOK.md)
