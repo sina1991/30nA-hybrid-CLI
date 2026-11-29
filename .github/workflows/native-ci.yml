@@ -16,7 +16,12 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install --require-hashes -r requirements.lock
       - run: python -m pytest -q tests/test_unified_ops.py
-      - run: python scripts/testing/run_ci.py --unit-only --evidence-dir verification-logs
+      - run: npm ci --prefix units/consumers/dashboard-core/browser-tests --ignore-scripts --no-audit --no-fund
+      - name: Build and test against the immutable Sandbox image
+        run: |
+          docker build -t worker-runtime-sandbox-test -f units/worker-runtime/tests/sandbox-image/Dockerfile .
+          image=$(docker image inspect --format '{{.Id}}' worker-runtime-sandbox-test)
+          python scripts/testing/run_ci.py --image "$image" --evidence-dir verification-logs
       - run: |
           python -m unittest discover -s tests_ops -p test_report.py
           python -m unittest discover -s tests_ops -p test_port.py

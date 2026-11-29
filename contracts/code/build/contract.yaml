@@ -1,0 +1,138 @@
+contract: code.build
+contract_version: "1.0.0"
+status: draft
+
+purpose:
+  description: >-
+    Define the deterministic validation and packaging pipeline for Python source
+    bundles submitted to CODE MANAGER. This contract describes required stages;
+    it does not claim that every stage is implemented by the current service.
+  language: python
+  source_format: zip
+
+pipeline:
+  stages:
+    - inspect_archive
+    - verify_source_hash
+    - validate_archive_paths
+    - syntax_check
+    - dependency_check
+    - contract_check
+    - normalize_working_copy
+    - test
+    - reproducibility
+    - package
+    - hash
+
+stage_requirements:
+  inspect_archive:
+    required: true
+    rules:
+      - "Treat uploaded ZIP content as untrusted input."
+      - "Reject malformed archives before extracting any member."
+  verify_source_hash:
+    required: true
+    algorithm: sha256
+    rules:
+      - "Compute the hash over the exact original ZIP bytes before normalization or extraction."
+      - "Reject a source bundle when its declared hash does not match the original bytes."
+  validate_archive_paths:
+    required: true
+    rules:
+      - "Reject absolute paths, traversal paths, and paths escaping the working directory."
+      - "Reject unsafe symlink entries and ambiguous duplicate paths."
+      - "Enforce configured archive entry-count and expanded-size limits."
+  normalize_working_copy:
+    required: true
+    rules:
+      - "Process a working copy only after original-byte integrity has been verified."
+      - "Never modify the bytes used to establish source_hash."
+  syntax_check:
+    required: true
+    language: python
+    rules:
+      - "Compile or parse all eligible Python source files without executing submitted code."
+  dependency_check:
+    required: true
+    rules:
+      - "Allow standard-library and archive-local imports without external dependencies."
+      - "External imports are permitted only when every imported module is mapped to a trusted package in CODE_MANAGER_DEPENDENCY_ALLOWLIST."
+      - "Only root requirements.txt is accepted, with exact package==version --hash=sha256 pins matching the trusted allowlist and wheel bytes in CODE_MANAGER_DEPENDENCY_WHEELHOUSE."
+      - "Only pure-Python py3-none-any wheels are supported. Transitive Requires-Dist entries must be unconditional exact-version pins and every dependency must be explicitly pinned and allowlisted; native extensions, markers, extras, .pth files and dynamic imports are blocked."
+      - "No package manager runs and no network access is available. Verified wheels are mounted read-only for tests and vendored into the final artifact with a hash manifest."
+  contract_check:
+    required: true
+    rules:
+      - "Validate the declared entrypoint and input/output JSON Schemas."
+      - "Validate required source metadata and supported contract versions."
+  test:
+    required: true
+    rules:
+      - "Resolve the declared entrypoint to a callable inside the isolated environment."
+      - "Run discovered test*.py files only in an explicitly isolated build environment."
+      - "A missing test suite or sandbox image MUST NOT pass."
+      - "A test result must distinguish passed, failed, skipped, and not-run states."
+  reproducibility:
+    required: true
+    rules:
+      - "Run deterministic packaging twice and compare exact bytes."
+      - "A differing package hash MUST fail the build."
+  package:
+    required: true
+    rules:
+      - "Package only the normalized and validated working copy."
+      - "Exclude credentials, environment files, caches, and generated secrets."
+  hash:
+    required: true
+    algorithm: sha256
+    rules:
+      - "Compute artifact_hash over the exact final packaged bytes."
+      - "Record source_hash and artifact_hash separately."
+
+outcomes:
+  passed:
+    description: "Every mandatory stage completed successfully."
+  failed:
+    description: "At least one mandatory stage failed."
+  not_run:
+    description: "The stage was not executed; this is not a passing result."
+
+rules:
+  - "Pipeline stage order is normative and MUST be preserved."
+  - "inspect_archive MUST precede verify_source_hash as required by the current contract tests; inspection MUST be metadata-only and MUST NOT extract or execute source before hash verification."
+  - "verify_source_hash MUST precede normalize_working_copy."
+  - "A successful build MUST include a nonempty test suite executed in the isolated sandbox."
+  - "External dependencies MUST be exact-version and SHA-256 pinned in root requirements.txt, match the trusted deployment allowlist and offline wheelhouse, and pass pure-Python wheel validation. Unsupported native wheels, markers, extras, and non-exact transitive requirements MUST block the build."
+  - "A successful build MUST NOT be interpreted as proof that the artifact is safe to execute."
+  - "Only artifacts whose mandatory validation stages passed may be eligible for publication."
+  - "Build execution MUST use resource limits and isolation appropriate to untrusted source."
+  - "An implementation MUST NOT report a skipped or unimplemented stage as passed."
+  - "The source hash identifies original uploaded ZIP bytes; the artifact hash identifies final packaged bytes."
+
+
+implementation_status:
+  implemented:
+    - inspect_archive
+    - verify_source_hash
+    - validate_archive_paths
+    - syntax_check
+    - stdlib_only_and_allowlisted_offline_wheel_gate
+    - contract_check_with_schema_size_limit
+    - normalize_working_copy
+    - isolated_test_execution
+    - reproducibility
+    - package
+    - hash
+    - durable_owner_scoped_build_history
+    - publication_gate
+  blocked_or_not_implemented:
+    - native_dependency_support
+    - production_host_acceptance_and_daemon_fault_injection
+  publication_eligible: conditional_on_all_stages_passed
+  note: >-
+    POST /api/v1/builds runs the real pipeline. Third-party dependencies are
+    accepted only as allowlisted, hash-pinned pure-Python wheels from an offline
+    wheelhouse, and are vendored into the artifact with a hash manifest.
+    Transitive dependencies are supported only as explicitly pinned pure-Python wheels with exact unconditional Requires-Dist versions. Native dependencies and unsupported manifests fail closed.
+    A build without tests, with an invalid sandbox, or with any non-passed
+    mandatory stage is never publishable.
