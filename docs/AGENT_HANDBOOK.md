@@ -257,3 +257,14 @@ sandbox_image=$(docker image inspect --format '{{.Id}}' worker-runtime-sandbox-t
 فهرست تکمیلی در فایل root-managed `/etc/30na/ops-managed-units` است.
 denylist زیرساخت اصلی در کنترلر بر allowlist اولویت دارد. رد سیاست
 `403` و نتیجهٔ نامعلوم `503` است. Dashboard مالک فایل سیاست نیست.
+
+### Profile Benchmark
+
+`profile-run` از endpoint مدیریتی مشترک فقط `{}` می‌پذیرد.
+`/etc/30na/profile-check-ids` یک تا پنج ID یکتا دارد.
+`30na-profile-check.service` با `systemctl start --no-block` صف می‌شود.
+HTTP 202 صرفاً تأیید صف است. فایل گزارش خصوصی در
+`/var/lib/30na-profile-check/last-result.json` با ثبت اتمیک نگهداری
+می‌شود. Collector آن را به `ops-profiles` می‌دهد. هر پروفایل یک اجرا با
+۱٬۰۰۰٬۰۰۰ بایت و Timeout محدود دارد. نام، مقصد و لینک در نتیجهٔ پنل
+قرار نمی‌گیرند. تست `test_unified_ops.py` سیاست و redaction را می‌سنجد.

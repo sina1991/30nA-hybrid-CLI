@@ -121,3 +121,31 @@ def test_host_removal_preserves_tunnel_dependencies_and_service_policy(tmp_path)
         command.assert_not_called()
         assert ops_control.manage("service-restart", {"unit": "example.service"}) == "applied"
         command.assert_called_once_with(["-service", "-restart", "-unit", "example.service"])
+
+
+def test_profile_batch_config_and_dashboard_result_redaction(tmp_path):
+    import json
+    from types import SimpleNamespace
+    from modules import ops_control, ops_profiles
+
+    source = tmp_path / "ids"
+    source.write_text("1,3,5")
+    assert ops_profiles.profile_ids(source) == "1,3,5"
+    source.write_text("1,1")
+    with pytest.raises(ValueError):
+        ops_profiles.profile_ids(source)
+    report = tmp_path / "run"
+    report.mkdir()
+    (report / "summary.json").write_text(json.dumps([{
+        "profile": 3, "status": "OK", "successful_runs": 1,
+        "label": "secret", "endpoint": "private.example", "link": "private",
+    }]))
+    assert ops_profiles.summary_rows(tmp_path) == [
+        {"profile": 3, "status": "OK", "successful_runs": 1},
+    ]
+    with patch.object(ops_profiles, "profile_ids", return_value="3"), \
+            patch.object(ops_control.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
+        assert ops_control.manage("profile-run", {}) == "queued"
+        assert run.call_args.args[0] == ["systemctl", "start", "--no-block", "30na-profile-check.service"]
+    with pytest.raises(ValueError):
+        ops_control.management_arguments("profile-run", {"profiles": "/etc/shadow"})

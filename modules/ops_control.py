@@ -73,6 +73,8 @@ def create_tunnel(spec):
 
 
 def management_arguments(action, spec):
+    if action == "profile-run" and spec == {}:
+        return None
     if not isinstance(spec, dict):
         raise ValueError("Invalid operation fields")
     if action in ("host-add", "host-remove") and set(spec) == {"address"}:
@@ -97,6 +99,15 @@ def manageable_units():
 
 def manage(action, spec):
     args = management_arguments(action, spec)
+    if action == "profile-run":
+        from modules.ops_profiles import profile_ids
+        try:
+            profile_ids()
+        except (OSError, ValueError):
+            return "unconfigured"
+        result = subprocess.run(["systemctl", "start", "--no-block", "30na-profile-check.service"],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=8)
+        return "queued" if result.returncode == 0 else "unknown"
     if action == "host-remove":
         result = subprocess.run([str(LAUNCHER), "-tunnel", "-list", "-json"],
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True,
@@ -142,7 +153,8 @@ def send_request(body):
         send_message(connection, body)
         result = read_message(connection)
     if result not in ({"status": "applied"}, {"status": "not_found"}, {"status": "unknown"},
-                      {"status": "conflict"}, {"status": "forbidden"}):
+                      {"status": "conflict"}, {"status": "forbidden"},
+                      {"status": "queued"}, {"status": "unconfigured"}):
         raise RuntimeError("Unexpected control response")
     return result
 

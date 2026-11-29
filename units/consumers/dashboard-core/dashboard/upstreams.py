@@ -76,6 +76,10 @@ def create_router(credential_path, upstream_factory):
         status = result['status']
         logging.getLogger(__name__).warning("Infrastructure operation owner=%r action=%s status=%s",
                                            identity, action, status)
+        if status == 'queued':
+            return JSONResponse(envelope(result), status_code=202, headers={'Cache-Control': 'no-store'})
+        if status == 'unconfigured':
+            raise HTTPException(409, 'Configure the profile batch on the VPS first.')
         if status == 'conflict':
             raise HTTPException(409, 'Remove tunnels linked to this host first.')
         if status == 'forbidden':

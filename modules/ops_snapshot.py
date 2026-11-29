@@ -9,7 +9,7 @@ from modules.ops_control import manageable_units
 
 PATH = Path("/run/30na-ops/inventory.json")
 ROOT = Path(__file__).resolve().parents[1]
-SECTIONS = ("hosts", "tunnels", "services", "telegram")
+SECTIONS = ("hosts", "tunnels", "services", "telegram", "profiles")
 
 
 def command(*args):
@@ -53,8 +53,10 @@ def telegram():
 
 
 def collect(path=PATH):
+    from modules.ops_profiles import inventory
+
     sections = {}
-    for name, producer in zip(SECTIONS, (hosts, tunnels, services, telegram)):
+    for name, producer in zip(SECTIONS, (hosts, tunnels, services, telegram, inventory)):
         try:
             sections[name] = {"status": "ok", "rows": producer()}
         except (OSError, ValueError, subprocess.SubprocessError):

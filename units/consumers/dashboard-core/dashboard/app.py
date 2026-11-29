@@ -1909,8 +1909,10 @@ function renderModuleContent(body, slot, moduleId) {
       busy = true;
       button.disabled = true;
       try {
-        await window.dashboardModuleState.slotRequest("operations/manage/" + action, spec);
-        operationStatus.textContent = "Action applied. Run the monitor again for the latest state.";
+        const result = await window.dashboardModuleState.slotRequest("operations/manage/" + action, spec);
+        operationStatus.textContent = result.status === "queued"
+          ? "Profile batch scheduled. Run the monitor again for status."
+          : "Action applied. Run the monitor again for the latest state.";
       } catch (error) {
         operationStatus.textContent = error.message;
       } finally {
@@ -1921,6 +1923,15 @@ function renderModuleContent(body, slot, moduleId) {
     function renderInfrastructureActions(result) {
       controls.replaceChildren();
       if (result?.status !== "ok") return;
+      if (module.id === "ops-profiles") {
+        const run = makeElement("button", "", "Run configured profiles");
+        run.type = "button";
+        run.disabled = !result.rows[0]?.configured;
+        run.addEventListener("click", () => manageInfrastructure("profile-run", {},
+          "Run the profile batch configured on this VPS?", run));
+        controls.append(run);
+        return;
+      }
       if (module.id === "ops-hosts") {
         const address = document.createElement("input");
         address.placeholder = "Host domain or IP";
