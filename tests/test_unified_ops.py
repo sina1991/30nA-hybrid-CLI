@@ -149,3 +149,37 @@ def test_profile_batch_config_and_dashboard_result_redaction(tmp_path):
         assert run.call_args.args[0] == ["systemctl", "start", "--no-block", "30na-profile-check.service"]
     with pytest.raises(ValueError):
         ops_control.management_arguments("profile-run", {"profiles": "/etc/shadow"})
+
+
+def test_telegram_uses_dynamic_backup_after_primary_failure():
+    from modules import ops_telegram_routes
+    from thirtyna.agents import telegram
+
+    with patch.object(ops_telegram_routes, "routes", return_value=[
+        {"host": "backup.example.com", "port": 19443, "priority": 20},
+    ]), patch.object(telegram, "request", side_effect=[
+        telegram.TelegramError("offline"), KeyboardInterrupt,
+    ]) as api:
+        with pytest.raises(KeyboardInterrupt):
+            telegram.poll("mock", 1, (18443,))
+        assert [call.args[0] for call in api.call_args_list] == [18443, 19443]
+
+
+def test_managed_relay_publishes_only_after_telegram_probe(tmp_path):
+    import socket
+    from modules import ops_snapshot, ops_telegram_routes
+    from thirtyna.agents import telegram
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    spec = {"host": "peer.example.com", "port": port, "priority": 20}
+    with patch.object(ops_telegram_routes, "DIRECTORY", tmp_path), \
+            patch.object(ops_telegram_routes, "UNITS", tmp_path), \
+            patch.object(ops_snapshot, "hosts", return_value=[{"kind": "REMOTE", "name": spec["host"]}]), \
+            patch.object(telegram, "enable_unit") as enable, \
+            patch.object(telegram, "probe", return_value=port) as probe:
+        assert ops_telegram_routes.add(spec) == "applied"
+        assert ops_telegram_routes.routes() == [spec]
+        probe.assert_called_once_with((port,))
+        assert f"127.0.0.1:{port}:api.telegram.org:443" in enable.call_args.args[1]

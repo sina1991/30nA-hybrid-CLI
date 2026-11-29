@@ -73,6 +73,14 @@ def create_tunnel(spec):
 
 
 def management_arguments(action, spec):
+    if action == "telegram-route-add":
+        from modules.ops_telegram_routes import route_parameters
+        return route_parameters(spec)
+    if action == "telegram-route-remove":
+        if (not isinstance(spec, dict) or set(spec) != {"port"} or type(spec["port"]) is not int
+                or not 1024 <= spec["port"] <= 65535):
+            raise ValueError("Invalid relay port")
+        return spec
     if action == "profile-run" and spec == {}:
         return None
     if not isinstance(spec, dict):
@@ -99,6 +107,11 @@ def manageable_units():
 
 def manage(action, spec):
     args = management_arguments(action, spec)
+    if action in ("telegram-route-add", "telegram-route-remove"):
+        from modules import ops_telegram_routes
+        if action == "telegram-route-add":
+            return ops_telegram_routes.add(spec)
+        return ops_telegram_routes.remove(spec["port"])
     if action == "profile-run":
         from modules.ops_profiles import profile_ids
         try:
@@ -112,7 +125,8 @@ def manage(action, spec):
         result = subprocess.run([str(LAUNCHER), "-tunnel", "-list", "-json"],
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                 timeout=12, check=True)
-        if any(row.get("host") == args[-1] for row in json.loads(result.stdout)):
+        from modules.ops_telegram_routes import routes
+        if any(row.get("host") == args[-1] for row in [*json.loads(result.stdout), *routes()]):
             return "conflict"
     if action.startswith("service-") and args[-1] not in manageable_units():
         return "forbidden"

@@ -273,11 +273,16 @@ def public_ip():
 
 
 def poll(token, owner, routes):
+    from modules.ops_telegram_routes import routes as extra_routes
+
     menu = Menu(request, token, owner, routes, public_ip, label)
     offset = 0
-    route_index = 0
+    port = routes[0]
     while True:
-        port = routes[route_index]
+        current = tuple(dict.fromkeys((*routes, *(row["port"] for row in extra_routes()))))
+        menu.routes = current
+        if port not in current:
+            port = current[0]
         try:
             updates = request(port, "getUpdates", token, offset=offset, timeout=25,
                               allowed_updates='["message","callback_query"]')
@@ -288,12 +293,45 @@ def poll(token, owner, routes):
             if str(exc) in ("Telegram HTTP 401.", "Telegram HTTP 404.", "Telegram HTTP 409."):
                 raise
             print(f"Telegram {label(port)}: {exc}", file=sys.stderr, flush=True)
-            route_index = (route_index + 1) % len(routes)
-            if route_index == 0:
+            next_index = (current.index(port) + 1) % len(current)
+            port = current[next_index]
+            if next_index == 0:
                 time.sleep(5)
 
 
+def manage_routes(argv):
+    from modules import ops_telegram_routes
+
+    parser = argparse.ArgumentParser(prog="30na -telegram -tunnel")
+    actions = parser.add_mutually_exclusive_group(required=True)
+    for action in ("show", "add", "delete"):
+        actions.add_argument("-" + action, dest="action", action="store_const", const=action)
+    parser.add_argument("-host")
+    parser.add_argument("-local-port", type=int)
+    parser.add_argument("-priority", type=int)
+    args = parser.parse_args(argv)
+    try:
+        if args.action == "show" and args.host is args.local_port is args.priority is None:
+            for row in ops_telegram_routes.routes():
+                print(f"{row['host']} → 127.0.0.1:{row['port']} priority={row['priority']}")
+            return 0
+        if args.action == "add":
+            result = ops_telegram_routes.add({"host": args.host, "port": args.local_port,
+                                             "priority": args.priority if args.priority is not None else 20})
+        elif args.action == "delete" and args.host is args.priority is None:
+            result = ops_telegram_routes.remove(args.local_port)
+        else:
+            raise ValueError("Unsupported relay options")
+    except ValueError as exc:
+        print(f"30na: {exc}", file=sys.stderr)
+        return 2
+    print(result)
+    return 0 if result == "applied" else 1
+
+
 def run(argv):
+    if argv[:1] == ["-tunnel"]:
+        return manage_routes(argv[1:])
     parser = argparse.ArgumentParser(prog="30na -telegram")
     flags = parser.add_mutually_exclusive_group()
     flags.add_argument("-install-check", action="store_true")

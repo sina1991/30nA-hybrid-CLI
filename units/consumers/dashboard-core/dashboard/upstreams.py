@@ -80,8 +80,10 @@ def create_router(credential_path, upstream_factory):
             return JSONResponse(envelope(result), status_code=202, headers={'Cache-Control': 'no-store'})
         if status == 'unconfigured':
             raise HTTPException(409, 'Configure the profile batch on the VPS first.')
+        if status == 'not_found':
+            raise HTTPException(404, 'Managed relay not found')
         if status == 'conflict':
-            raise HTTPException(409, 'Remove tunnels linked to this host first.')
+            raise HTTPException(409, 'Host has a linked tunnel or the relay port is already occupied.')
         if status == 'forbidden':
             raise HTTPException(403, 'This service is outside the dashboard management policy.')
         if status != 'applied':

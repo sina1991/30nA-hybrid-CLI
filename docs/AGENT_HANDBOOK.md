@@ -268,3 +268,13 @@ HTTP 202 صرفاً تأیید صف است. فایل گزارش خصوصی در
 می‌شود. Collector آن را به `ops-profiles` می‌دهد. هر پروفایل یک اجرا با
 ۱٬۰۰۰٬۰۰۰ بایت و Timeout محدود دارد. نام، مقصد و لینک در نتیجهٔ پنل
 قرار نمی‌گیرند. تست `test_unified_ops.py` سیاست و redaction را می‌سنجد.
+
+### مسیرهای پشتیبان Telegram
+
+رجیستری مسیرها در `/etc/30na/telegram-routes` نگهداری می‌شود.
+`modules/ops_telegram_routes.py` مالک ایجاد و حذف Unit اختصاصی هر پورت است.
+در `operations/manage`، عملیات `telegram-route-add` ورودی
+`host / port / priority` و `telegram-route-remove` فقط `port` می‌گیرد.
+Host باید در CLI ثبت‌شده باشد. اضافه‌شدن مسیر نیازمند Probe موفق به Telegram
+از Listener جدید است. Poller در هر دور فهرست را می‌خواند. در خطای ارتباطی،
+route بعدی را امتحان می‌کند. خطاهای 401، 404 و 409 به مسیر بعدی منتقل نمی‌شوند.

@@ -49,6 +49,9 @@ def telegram():
                          "-p", "ActiveState", "-p", "SubState", unit)
         item = dict(line.split("=", 1) for line in output.splitlines())
         rows.append(dict(item, unit=unit, manageable=unit in allowed and item.get("LoadState") == "loaded"))
+    from modules.ops_telegram_routes import routes
+
+    rows.extend(dict(row, kind="relay") for row in routes())
     return rows
 
 

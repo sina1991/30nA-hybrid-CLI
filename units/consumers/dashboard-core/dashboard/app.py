@@ -1954,6 +1954,44 @@ function renderModuleContent(body, slot, moduleId) {
         }
         return;
       }
+      if (module.id === "ops-telegram") {
+        const form = document.createElement("form");
+        const inputs = {};
+        for (const [key, title, type] of [
+          ["host", "Registered SSH relay", "text"],
+          ["port", "Local port", "number"],
+          ["priority", "Priority", "number"],
+        ]) {
+          const label = makeElement("label", "", title);
+          const input = document.createElement("input");
+          input.type = type;
+          input.required = true;
+          if (key === "port") { input.min = 1024; input.max = 65535; }
+          if (key === "priority") { input.min = 1; input.max = 999; input.value = 20; }
+          inputs[key] = input;
+          label.append(input);
+          form.append(label);
+        }
+        const add = makeElement("button", "", "Add relay");
+        add.type = "submit";
+        form.append(add);
+        form.addEventListener("submit", event => {
+          event.preventDefault();
+          manageInfrastructure("telegram-route-add",
+            {host: inputs.host.value.trim(), port: Number(inputs.port.value), priority: Number(inputs.priority.value)},
+            "Create this Telegram relay?", add);
+        });
+        controls.append(form);
+        for (const row of result.rows.filter(row => row.kind === "relay")) {
+          const line = makeElement("p", "", row.host + " → 127.0.0.1:" + row.port + " ");
+          const remove = makeElement("button", "", "Remove relay");
+          remove.type = "button";
+          remove.addEventListener("click", () => manageInfrastructure("telegram-route-remove",
+            {port: row.port}, "Remove relay " + row.host + ":" + row.port + "?", remove));
+          line.append(remove);
+          controls.append(line);
+        }
+      }
       if (["ops-services", "ops-telegram"].includes(module.id)) {
         for (const row of result.rows.filter(row => row.manageable)) {
           const unit = row.unit || row.Id;
