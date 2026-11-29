@@ -246,3 +246,14 @@ sandbox_image=$(docker image inspect --format '{{.Id}}' worker-runtime-sandbox-t
 
 مرجع کاربر [کتابچهٔ کاربر](USER_HANDBOOK.md) و مرجع وضعیت
 [وضعیت ادغام](UNIFICATION_STATUS.md) است.
+
+### کنترل Host و سرویس
+
+`POST /api/upstreams/operations/manage/{action}` به Admin محدود است.
+`host-add` و `host-remove` شیء `{"address":"peer.example.com"}` می‌گیرند.
+`service-start`، `service-stop` و `service-restart` فیلد `unit` می‌گیرند.
+کنترلر root قبل از Host removal وابستگی Tunnel را بررسی می‌کند و با
+`409` آن را رد می‌کند. Unitهای Telegram در allowlist پیش‌فرض‌اند.
+فهرست تکمیلی در فایل root-managed `/etc/30na/ops-managed-units` است.
+denylist زیرساخت اصلی در کنترلر بر allowlist اولویت دارد. رد سیاست
+`403` و نتیجهٔ نامعلوم `503` است. Dashboard مالک فایل سیاست نیست.

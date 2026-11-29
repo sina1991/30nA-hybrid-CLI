@@ -62,6 +62,28 @@ def create_router(credential_path, upstream_factory):
         if user is None or not user['enabled'] or user['role'] != 'admin':
             raise HTTPException(403, 'Administrator required')
         return identity
+    @router.post('/operations/manage/{action}')
+    def manage_infrastructure(action: str, body: dict, identity=Depends(admin_identity)):
+        from modules import ops_control
+        try:
+            ops_control.management_arguments(action, body)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        try:
+            result = ops_control.request_management(action, body)
+        except (OSError, RuntimeError, ValueError):
+            result = {'status': 'unknown'}
+        status = result['status']
+        logging.getLogger(__name__).warning("Infrastructure operation owner=%r action=%s status=%s",
+                                           identity, action, status)
+        if status == 'conflict':
+            raise HTTPException(409, 'Remove tunnels linked to this host first.')
+        if status == 'forbidden':
+            raise HTTPException(403, 'This service is outside the dashboard management policy.')
+        if status != 'applied':
+            raise HTTPException(503, 'Outcome unavailable. Check current state before retrying.')
+        return JSONResponse(envelope(result), headers={'Cache-Control': 'no-store'})
+
     @router.post('/operations/tunnels')
     def create_managed_tunnel(body: dict, identity=Depends(admin_identity)):
         from modules import ops_control

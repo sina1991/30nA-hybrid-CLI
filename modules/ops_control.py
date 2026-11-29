@@ -11,11 +11,20 @@ import struct
 import subprocess
 
 from thirtyna import persistent_forward, two_vps
+from thirtyna.address import host_address
+from thirtyna.agents.systemctl import unit_name
+from thirtyna.core import UsageError
 
 SOCKET = "/run/30na-ops-control.sock"
 ACTIONS = {"start": "resume", "stop": "stop", "restart": "restart", "delete": "delete"}
 LAUNCHER = Path(__file__).resolve().parents[1] / "30na"
 MAX_MESSAGE = 1024
+SERVICE_POLICY = Path("/etc/30na/ops-managed-units")
+TELEGRAM_UNITS = frozenset(("30na-telegram.service", "30na-telegram-tunnel.service"))
+BLOCKED_SERVICES = frozenset((
+    "ssh.service", "sshd.service", "nginx.service", "30na-dashboard.service",
+    "30na-worker-manager.service", "30na-worker-runtime.service", "30na-code-manager.service",
+))
 
 
 def validate(action, tunnel_id):
@@ -53,10 +62,50 @@ def creation_arguments(spec):
     return args
 
 
-def create_tunnel(spec):
-    result = subprocess.run([str(LAUNCHER), *creation_arguments(spec)], stdin=subprocess.DEVNULL,
+def run_cli(args):
+    result = subprocess.run([str(LAUNCHER), *args], stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=100)
     return "applied" if result.returncode == 0 else "unknown"
+
+
+def create_tunnel(spec):
+    return run_cli(creation_arguments(spec))
+
+
+def management_arguments(action, spec):
+    if not isinstance(spec, dict):
+        raise ValueError("Invalid operation fields")
+    if action in ("host-add", "host-remove") and set(spec) == {"address"}:
+        if not isinstance(spec["address"], str):
+            raise ValueError("Invalid host address")
+        return ["-host", "-" + action[5:], "-ip", host_address(spec["address"])]
+    if action in ("service-start", "service-stop", "service-restart") and set(spec) == {"unit"}:
+        if not isinstance(spec["unit"], str):
+            raise ValueError("Invalid unit")
+        return ["-service", "-" + action[8:], "-unit", unit_name(spec["unit"])]
+    raise ValueError("Unsupported management operation")
+
+
+def manageable_units():
+    try:
+        policy = set(SERVICE_POLICY.read_text(encoding="utf-8").split())
+    except FileNotFoundError:
+        policy = set()
+    return {unit for unit in TELEGRAM_UNITS | policy if unit not in BLOCKED_SERVICES
+            and not unit.startswith(("30na-ops-", "30na-tunnel-"))}
+
+
+def manage(action, spec):
+    args = management_arguments(action, spec)
+    if action == "host-remove":
+        result = subprocess.run([str(LAUNCHER), "-tunnel", "-list", "-json"],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                timeout=12, check=True)
+        if any(row.get("host") == args[-1] for row in json.loads(result.stdout)):
+            return "conflict"
+    if action.startswith("service-") and args[-1] not in manageable_units():
+        return "forbidden"
+    return run_cli(args)
 
 
 def read_message(connection):
@@ -81,14 +130,19 @@ def request_creation(spec):
     return send_request({"action": "create", "spec": spec})
 
 
+def request_management(action, spec):
+    management_arguments(action, spec)
+    return send_request({"action": action, "spec": spec})
+
+
 def send_request(body):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.settimeout(110)
-
         connection.connect(SOCKET)
         send_message(connection, body)
         result = read_message(connection)
-    if result not in ({"status": "applied"}, {"status": "not_found"}, {"status": "unknown"}):
+    if result not in ({"status": "applied"}, {"status": "not_found"}, {"status": "unknown"},
+                      {"status": "conflict"}, {"status": "forbidden"}):
         raise RuntimeError("Unexpected control response")
     return result
 
@@ -107,21 +161,26 @@ def serve(connection, dashboard_uid):
         if action == "create" and set(body) == {"action", "spec"}:
             creation_arguments(body["spec"])
             tunnel_id = None
+        elif set(body) == {"action", "spec"}:
+            management_arguments(action, body["spec"])
+            tunnel_id = None
         elif set(body) == {"action", "id"}:
             tunnel_id = body["id"]
             validate(action, tunnel_id)
         else:
             raise ValueError("Invalid request")
-    except (OSError, ValueError):
+    except (OSError, ValueError, UsageError):
         return
     try:
         if action == "create":
             status = create_tunnel(body["spec"])
+        elif "spec" in body:
+            status = manage(action, body["spec"])
         else:
             status = "applied" if tunnel_action(action, tunnel_id) else "not_found"
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
         status = "unknown"
-    logging.warning("tunnel action=%s id=%s status=%s", action, tunnel_id, status)
+    logging.warning("operations action=%s id=%s status=%s", action, tunnel_id, status)
     send_message(connection, {"status": status})
 
 

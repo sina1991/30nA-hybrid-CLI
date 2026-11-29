@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import time
 
+from modules.ops_control import manageable_units
+
 PATH = Path("/run/30na-ops/inventory.json")
 ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = ("hosts", "tunnels", "services", "telegram")
@@ -30,18 +32,24 @@ def tunnels():
 
 def services():
     rows = []
+    allowed = manageable_units()
     for line in command("systemctl", "list-units", "--all", "--type=service", "--plain",
                         "--no-legend", "--no-pager", "--full").splitlines():
         name, load, active, state, *_ = line.split()
-        rows.append({"unit": name, "load": load, "active": active, "state": state})
+        rows.append({"unit": name, "load": load, "active": active, "state": state,
+                     "manageable": name in allowed})
     return rows
 
 
 def telegram():
-    return [{key: value for key, value in (line.split("=", 1) for line in command(
-        "systemctl", "show", "--no-pager", "-p", "Id", "-p", "LoadState", "-p", "ActiveState",
-        "-p", "SubState", unit
-    ).splitlines())} for unit in ("30na-telegram.service", "30na-telegram-tunnel.service")]
+    rows = []
+    allowed = manageable_units()
+    for unit in ("30na-telegram.service", "30na-telegram-tunnel.service"):
+        output = command("systemctl", "show", "--no-pager", "-p", "Id", "-p", "LoadState",
+                         "-p", "ActiveState", "-p", "SubState", unit)
+        item = dict(line.split("=", 1) for line in output.splitlines())
+        rows.append(dict(item, unit=unit, manageable=unit in allowed and item.get("LoadState") == "loaded"))
+    return rows
 
 
 def collect(path=PATH):

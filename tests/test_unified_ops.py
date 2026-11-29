@@ -104,3 +104,20 @@ def test_creation_accepts_only_typed_tunnel_fields():
     with patch.object(ops_control, "send_request", return_value={"status": "applied"}) as send:
         assert ops_control.request_creation(spec) == {"status": "applied"}
         send.assert_called_once_with({"action": "create", "spec": spec})
+
+
+def test_host_removal_preserves_tunnel_dependencies_and_service_policy(tmp_path):
+    from types import SimpleNamespace
+    from modules import ops_control
+
+    policy = tmp_path / "ops-managed-units"
+    policy.write_text("ssh.service\nexample.service\n")
+    with patch.object(ops_control, "SERVICE_POLICY", policy), \
+            patch.object(ops_control.subprocess, "run", return_value=SimpleNamespace(
+                stdout='[{"host":"peer.example.com"}]'
+            )), patch.object(ops_control, "run_cli", return_value="applied") as command:
+        assert ops_control.manage("host-remove", {"address": "Peer.Example.com"}) == "conflict"
+        assert ops_control.manage("service-stop", {"unit": "ssh.service"}) == "forbidden"
+        command.assert_not_called()
+        assert ops_control.manage("service-restart", {"unit": "example.service"}) == "applied"
+        command.assert_called_once_with(["-service", "-restart", "-unit", "example.service"])

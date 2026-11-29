@@ -1904,9 +1904,61 @@ function renderModuleContent(body, slot, moduleId) {
     const controls = makeElement("div", "module-detail");
     const operationStatus = makeElement("p", "market-status");
     let busy = false;
-    function renderTunnelActions(result) {
+    async function manageInfrastructure(action, spec, description, button) {
+      if (busy || !confirm(description)) return;
+      busy = true;
+      button.disabled = true;
+      try {
+        await window.dashboardModuleState.slotRequest("operations/manage/" + action, spec);
+        operationStatus.textContent = "Action applied. Run the monitor again for the latest state.";
+      } catch (error) {
+        operationStatus.textContent = error.message;
+      } finally {
+        busy = false;
+        button.disabled = false;
+      }
+    }
+    function renderInfrastructureActions(result) {
       controls.replaceChildren();
-      if (module.id !== "ops-tunnels" || result?.status !== "ok") return;
+      if (result?.status !== "ok") return;
+      if (module.id === "ops-hosts") {
+        const address = document.createElement("input");
+        address.placeholder = "Host domain or IP";
+        address.setAttribute("aria-label", "Host domain or IP");
+        const add = makeElement("button", "", "Add host");
+        add.type = "button";
+        add.addEventListener("click", () => {
+          const value = address.value.trim();
+          if (value) manageInfrastructure("host-add", {address: value}, "Register " + value + "?", add);
+        });
+        controls.append(address, add);
+        for (const row of result.rows.filter(row => row.kind === "REMOTE")) {
+          const item = makeElement("p", "", row.name + " ");
+          const remove = makeElement("button", "", "Remove host");
+          remove.type = "button";
+          remove.addEventListener("click", () => manageInfrastructure("host-remove",
+            {address: row.name}, "Remove " + row.name + "?", remove));
+          item.append(remove);
+          controls.append(item);
+        }
+        return;
+      }
+      if (["ops-services", "ops-telegram"].includes(module.id)) {
+        for (const row of result.rows.filter(row => row.manageable)) {
+          const unit = row.unit || row.Id;
+          const item = makeElement("p", "", unit + " ");
+          for (const action of ["start", "stop", "restart"]) {
+            const button = makeElement("button", "", action);
+            button.type = "button";
+            button.addEventListener("click", () => manageInfrastructure("service-" + action,
+              {unit}, action + " " + unit + "?", button));
+            item.append(button);
+          }
+          controls.append(item);
+        }
+        return;
+      }
+      if (module.id !== "ops-tunnels") return;
       const form = document.createElement("form");
       const mode = document.createElement("select");
       for (const direction of ["forward", "reverse"]) {
@@ -1998,7 +2050,7 @@ function renderModuleContent(body, slot, moduleId) {
         if (serialized !== last) {
           if (result === null) output.textContent = serialized;
           else renderModuleOutput(output, result, slot.display_theme || 'visual');
-          renderTunnelActions(result);
+          renderInfrastructureActions(result);
           last = serialized;
         }
       } catch (_) { if (body.isConnected) { output.textContent = "Could not read this slot."; controls.replaceChildren(); last = null; } }
