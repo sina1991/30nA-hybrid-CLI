@@ -32,3 +32,21 @@ def test_native_listeners_registered_and_protected():
         Endpoint("udp", "UNCONN", "127.0.0.1", 53, "?", "?"),
     ]):
         assert [row["port"] for row in run_module("network-listeners", {"protocol": "tcp"})["listeners"]] == [9443]
+
+
+def test_snapshot_sections_are_independent_and_stale_data_is_hidden(tmp_path):
+    from modules import ops_snapshot
+
+    path = tmp_path / "inventory.json"
+    with patch.object(ops_snapshot, "hosts", return_value=[{"id": 1}]), \
+            patch.object(ops_snapshot, "tunnels", side_effect=TimeoutError), \
+            patch.object(ops_snapshot, "services", return_value=[]), \
+            patch.object(ops_snapshot, "telegram", return_value=[]):
+        ops_snapshot.collect(path)
+    assert ops_snapshot.read_section("hosts", {}, path)["rows"] == [{"id": 1}]
+    assert ops_snapshot.read_section("tunnels", {}, path)["status"] == "unavailable"
+    with patch.object(ops_snapshot.time, "time", return_value=10_000_000_000):
+        assert ops_snapshot.read_section("hosts", {}, path)["status"] == "stale"
+    for name in ops_snapshot.SECTIONS:
+        assert get_module("ops-" + name)["type"] == "host-monitor"
+        assert "ops-" + name in HOST_MONITORS
