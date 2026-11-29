@@ -50,3 +50,40 @@ def test_snapshot_sections_are_independent_and_stale_data_is_hidden(tmp_path):
     for name in ops_snapshot.SECTIONS:
         assert get_module("ops-" + name)["type"] == "host-monitor"
         assert "ops-" + name in HOST_MONITORS
+
+
+def test_control_applies_only_valid_persistent_operations():
+    import os
+    import socket
+    from threading import Thread
+
+    from modules import ops_control
+
+    tunnel_id = "a" * 24
+    with patch.object(ops_control.persistent_forward, "operate", return_value=True) as forward, \
+            patch.object(ops_control.two_vps, "operate") as reverse:
+        for uid, action, expected in [
+            (os.getuid() + 1, "start", None),
+            (os.getuid(), "delete", None),
+            (os.getuid(), "start", {"status": "applied"}),
+        ]:
+            client, peer = socket.socketpair()
+            with client, peer:
+                client.settimeout(3)
+                ops_control.send_message(client, {"action": action, "id": tunnel_id})
+                def run():
+                    with peer:
+                        ops_control.serve(peer, uid)
+                worker = Thread(target=run)
+                worker.start()
+                try:
+                    if expected is None:
+                        with pytest.raises((OSError, ValueError)):
+                            ops_control.read_message(client)
+                    else:
+                        assert ops_control.read_message(client) == expected
+                finally:
+                    worker.join(timeout=3)
+            assert not worker.is_alive()
+        forward.assert_called_once_with(tunnel_id, "resume")
+        reverse.assert_not_called()

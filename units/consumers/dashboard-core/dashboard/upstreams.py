@@ -1,4 +1,5 @@
 """Authenticated Dashboard BFF for explicit owner-scoped Manager operations."""
+import logging
 from uuid import UUID
 import sqlite3
 
@@ -61,6 +62,25 @@ def create_router(credential_path, upstream_factory):
         if user is None or not user['enabled'] or user['role'] != 'admin':
             raise HTTPException(403, 'Administrator required')
         return identity
+    @router.post('/operations/tunnels/{tunnel_id}/{action}')
+    def manage_tunnel(tunnel_id: str, action: str, identity=Depends(admin_identity)):
+        from modules import ops_control
+        try:
+            ops_control.validate(action, tunnel_id)
+        except ValueError:
+            raise HTTPException(422, 'Invalid tunnel action') from None
+        try:
+            result = ops_control.request(action, tunnel_id)
+        except (OSError, RuntimeError, ValueError):
+            result = {'status': 'unknown'}
+        logging.getLogger(__name__).info("Tunnel operation owner=%r action=%s id=%s status=%s",
+                                         identity, action, tunnel_id, result['status'])
+        if result['status'] == 'not_found':
+            raise HTTPException(404, 'Persistent tunnel not found')
+        if result['status'] == 'unknown':
+            raise HTTPException(503, 'Outcome unavailable. Check tunnel state before retrying.')
+        return JSONResponse(envelope(result), headers={'Cache-Control': 'no-store'})
+
     routes = {'workers': ('worker-manager', '/api/v1/workers'),
               'executions': ('worker-manager', '/api/v1/executions'),
               'sources': ('code-manager', '/api/v1/sources')}

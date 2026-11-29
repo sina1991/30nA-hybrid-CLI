@@ -1901,11 +1901,42 @@ function renderModuleContent(body, slot, moduleId) {
 
   if (module.type === "host-monitor") {
     const output = makeElement("div", "module-detail", "No result yet.");
+    const controls = makeElement("div", "module-detail");
+    const operationStatus = makeElement("p", "market-status");
+    let busy = false;
+    function renderTunnelActions(result) {
+      controls.replaceChildren();
+      if (module.id !== "ops-tunnels" || result?.status !== "ok") return;
+      for (const row of result.rows.filter(row => row.persistent)) {
+        const line = makeElement("p", "", row.source + " → " + row.destination + " ");
+        for (const action of ["start", "stop", "restart"]) {
+          const button = makeElement("button", "", action);
+          button.type = "button";
+          button.addEventListener("click", async () => {
+            if (busy || !confirm(action + " tunnel " + row.source + " → " + row.destination + "?")) return;
+            busy = true;
+            button.disabled = true;
+            try {
+              await window.dashboardModuleState.slotRequest(
+                "operations/tunnels/" + encodeURIComponent(row.id) + "/" + action, {});
+              operationStatus.textContent = "Action applied. Run the monitor again for the latest state.";
+            } catch (error) {
+              operationStatus.textContent = error.message;
+            } finally {
+              busy = false;
+              button.disabled = false;
+            }
+          });
+          line.append(button);
+        }
+        controls.append(line);
+      }
+    }
     let last = null;
     async function refresh() {
       const bridge = window.dashboardModuleState;
       const ready = Boolean(bridge && bridge.ready());
-      if (!ready) { output.textContent = "Sign in to view this monitor."; last = null; return; }
+      if (!ready) { output.textContent = "Sign in to view this monitor."; controls.replaceChildren(); last = null; return; }
       try {
         const result = await bridge.read(slot.id, module.id);
         if (!body.isConnected || !bridge.ready()) return;
@@ -1913,12 +1944,13 @@ function renderModuleContent(body, slot, moduleId) {
         if (serialized !== last) {
           if (result === null) output.textContent = serialized;
           else renderModuleOutput(output, result, slot.display_theme || 'visual');
+          renderTunnelActions(result);
           last = serialized;
         }
-      } catch (_) { if (body.isConnected) { output.textContent = "Could not read this slot."; last = null; } }
+      } catch (_) { if (body.isConnected) { output.textContent = "Could not read this slot."; controls.replaceChildren(); last = null; } }
     }
     body.addEventListener('slot-refresh', refresh);
-    body.append(output);
+    body.append(output, controls, operationStatus);
     function tick() { if (!body.isConnected) return; refresh(); setTimeout(tick, 5000); }
     setTimeout(tick, 0);
     return;
