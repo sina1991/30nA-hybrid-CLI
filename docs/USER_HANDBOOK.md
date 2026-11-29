@@ -1,6 +1,6 @@
 # کتابچهٔ کاربر 30nA Hybrid CLI
 
-این کتابچه برای شاخهٔ `integration/native-core` و [PR #1](https://github.com/sina1991/30nA-hybrid-CLI/pull/1) است.
+این کتابچه برای `main` پس از ادغام [PR #1](https://github.com/sina1991/30nA-hybrid-CLI/pull/1) است.
 قابلیت‌ها بر مبنای تغییرات تا `a5e7ad9` توضیح داده شده‌اند. نصب عملیاتی
 ادغام‌شده روی VPS هنوز تأیید نشده و Release عمومی برای این شاخه وجود ندارد.
 
@@ -33,7 +33,7 @@ CLI را برای پذیرش اولیه انتخاب نکنید. مسیر مها
 
 ```bash
 clear
-git clone --branch integration/native-core --single-branch https://github.com/sina1991/30nA-hybrid-CLI.git
+git clone --branch main --single-branch https://github.com/sina1991/30nA-hybrid-CLI.git
 cd 30nA-hybrid-CLI
 target_revision=$(git rev-parse HEAD) &&
 bash install.sh --check-only --ref "$target_revision" --domain dashboard.example.com --email admin@example.com --non-interactive
