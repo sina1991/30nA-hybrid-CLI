@@ -7,7 +7,7 @@
 
 ## ۱. مبنا و قرارداد تحویل
 
-- مقصد `sina1991/30nA-hybrid-CLI` و خط ادغام `integration/native-core` است.
+- مخزن `sina1991/30nA-hybrid-CLI` است. تغییر جدید را از `main` به‌روز شروع کنید. `integration/native-core` شاخهٔ تاریخی PR ادغام است.
 - مبنای Hybrid برابر `00cea196d4ee162dbcb8b6ebde4fb35de32aa8b6` و مبنای
   CLI برابر `1b7154a7ba1d4594cd4431fb93a0a7bac6e406c9` است. هر دو سورس
   مستقیم‌اند. نسخهٔ `v0.1.0-rc.1` طرح نصب مشترک سابق، مبنای این محصول نیست.
